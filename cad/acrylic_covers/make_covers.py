@@ -12,8 +12,8 @@ Usage:
     python cad/acrylic_covers/make_covers.py --layout my.json    # your exported layout
 
 Coordinates follow the planner: x = mm from the case centre line (left negative),
-z = mm from the hinge wall. In the drawings the hinge edge is at the TOP.
-A flat cut part can be flipped, so the drawings don't need mirroring for the lid.
+z = mm from the hinge wall. Drawings are as seen with the case open flat: the base has its
+hinge edge at the TOP, the lid (FLIP_V) has its hinge at the BOTTOM and the handle at the top.
 
 Needs shapely + matplotlib.
 """
@@ -24,6 +24,7 @@ import re
 import sys
 from pathlib import Path
 
+from shapely.affinity import scale
 from shapely.geometry import Point, Polygon, box
 from functools import reduce
 
@@ -53,6 +54,16 @@ WINDOWS = {
     "base": None,
 }
 VENT_OVER = None       # e.g. re.compile(r"charge|boost", re.I) for vent slots above those parts
+# Screen sizes for the windows: (long, short) = visible area in mm, long side along the part's
+# `w` axis (turns with the part's rot), offset = (along w, along d) from the part's centre.
+# Sizes are datasheet active areas; offsets are guesses (0 = centred) - measure and set them.
+#   3.5" ILI9488 480x320: 73.44 x 48.96. 0.96" SSD1306 128x64: 21.74 x 10.86.
+SCREENS = [
+    (re.compile(r"spectre", re.I), dict(size=(73.44, 48.96), offset=(0.0, 0.0))),
+    (re.compile(r"sentinel", re.I), dict(size=(73.44, 48.96), offset=(0.0, 0.0))),
+    (re.compile(r"beacon", re.I), dict(size=(21.74, 10.86), offset=(0.0, 0.0))),
+]
+FLIP_V = {"lid"}       # halves drawn upside down (as seen with the case open flat)
 
 # Case Planner defaults + example layout (docs/case-planner.html, DEFAULT_CASE / EXAMPLE)
 DEFAULT_CASE = dict(W=205, D=190, H=25, handleW=95, handleStart=165, clearance=0.5, seat="floor")
@@ -75,6 +86,18 @@ def footprint(it, W):
     fw, fd = (it["d"], it["w"]) if it.get("rot") else (it["w"], it["d"])
     cx = it["x"] + W / 2
     return box(cx - fw / 2, it["z"] - fd / 2, cx + fw / 2, it["z"] + fd / 2)
+
+
+def screen_box(it, W):
+    """The part's visible screen area in drawing coords, or None if it has no SCREENS entry."""
+    for rx, s in SCREENS:
+        if rx.search(it["name"]):
+            (lw, ld), (ow, od) = s["size"], s["offset"]
+            if it.get("rot"):
+                lw, ld, ow, od = ld, lw, od, ow
+            cx, cy = it["x"] + W / 2 + ow, it["z"] + od
+            return box(cx - lw / 2, cy - ld / 2, cx + lw / 2, cy + ld / 2)
+    return None
 
 
 def rounded_box(geom, clear, r):
@@ -111,9 +134,16 @@ def build_sheet(half, case, items, log):
     for it in mine:
         c = footprint(it, W).centroid
         if want and want.search(it["name"]):
-            cuts.append(rounded_box(footprint(it, W), WIN_CLEAR, INNER_R))
-            labels.append((f"{it['name']}\n(window)", c.x, c.y))
-            log.append(f"  {half}: window for {it['name']}")
+            scr = screen_box(it, W)
+            if scr is None:
+                log.append(f"  !! {half}: no SCREENS entry for {it['name']} - window = whole footprint")
+                scr = footprint(it, W)
+            cuts.append(rounded_box(scr, WIN_CLEAR, INNER_R))
+            x0, y0, x1, y1 = scr.bounds
+            labels.append((f"{it['name']}\nscreen window {x1 - x0 + 2 * WIN_CLEAR:.1f} x {y1 - y0 + 2 * WIN_CLEAR:.1f}",
+                           c.x, c.y))
+            log.append(f"  {half}: screen window for {it['name']} "
+                       f"({x1 - x0 + 2 * WIN_CLEAR:.1f} x {y1 - y0 + 2 * WIN_CLEAR:.1f} mm)")
         else:
             labels.append((f"{it['name']}\n(covered)", c.x, c.y))
             top = seat_bottom(it, case) + it["h"]
@@ -174,7 +204,8 @@ def build_sheet(half, case, items, log):
         else:
             log.append(f"  {half}: no vents over {it['name']} (it sits under a window already)")
 
-    # mounting holes: corners + edge midpoints, keep those with enough acrylic around
+    # mounting holes: corners + edge midpoints, keep those with enough acrylic around and
+    # nothing underneath (each one needs room for a standoff)
     i = EDGE_GAP + HOLE_INSET
     cand = [(i, i), (W - i, i), (i, D - i), (W - i, D - i),
             (i, D / 2), (W - i, D / 2), (W / 4, i), (3 * W / 4, i),
@@ -182,14 +213,22 @@ def build_sheet(half, case, items, log):
     holes = []
     for x, y in cand:
         p = Point(x, y)
-        if sheet.contains(p.buffer(HOLE_D / 2 + HOLE_KEEPOUT)) and all(p.distance(Point(h)) > 20 for h in holes):
+        over_part = any(footprint(it, W).intersects(p.buffer(HOLE_D / 2 + 2)) for it in mine)
+        if (not over_part and sheet.contains(p.buffer(HOLE_D / 2 + HOLE_KEEPOUT))
+                and all(p.distance(Point(h)) > 20 for h in holes)):
             holes.append((x, y))
     if len(holes) < 4:
         log.append(f"  !! {half}: only {len(holes)} mounting holes fit - add supports by hand")
 
-    vents_u = unary_union(vents) if vents else None
+    parts = [footprint(it, W) for it in mine]
+    if half in FLIP_V:
+        # draw as seen with the case open flat: the lid's hinge is at the bottom, handle at the top
+        f = lambda g: scale(g, 1, -1, origin=(0, D / 2))
+        sheet, vents, parts = f(sheet), [f(v) for v in vents], [f(p) for p in parts]
+        holes = [(x, D - y) for x, y in holes]
+        labels = [(t, x, D - y) for t, x, y in labels]
     return dict(sheet=sheet, holes=holes, vents=vents, labels=labels, under=under,
-                bounds=outline.bounds, vents_u=vents_u)
+                parts=parts, hinge_bottom=half in FLIP_V)
 
 
 # ---------------------------------------------------------------- writers
@@ -216,7 +255,7 @@ def write_svg(path, res, W, D):
 
 
 def write_dxf(path, res, D):
-    """Minimal R12 DXF, closed POLYLINEs on layer CUT. Y flipped so hinge is at the top."""
+    """Minimal R12 DXF, closed POLYLINEs on layer CUT. Y flipped to match the SVG orientation."""
     L = ["0", "SECTION", "2", "ENTITIES"]
     for ring in rings(res):
         L += ["0", "POLYLINE", "8", "CUT", "66", "1", "70", "1"]
@@ -238,10 +277,8 @@ def write_preview(path, results, case, items):
     fig, axes = plt.subplots(1, 2, figsize=(16, 8.6))
     for ax, (half, res) in zip(axes, results.items()):
         # parts underneath (dashed)
-        for it in items:
-            if it["half"] != half:
-                continue
-            x0, y0, x1, y1 = footprint(it, W).bounds
+        for fp in res["parts"]:
+            x0, y0, x1, y1 = fp.bounds
             ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, ls="--", lw=0.8, ec="#666", zorder=5))
         verts, codes = [], []
         for ring in [res["sheet"].exterior] + list(res["sheet"].interiors):
@@ -255,12 +292,13 @@ def write_preview(path, results, case, items):
             ax.add_patch(plt.Circle((x, y), HOLE_D / 2, fc="white", ec="#d00", lw=0.8))
         for text, x, y in res["labels"]:
             ax.text(x, y, text, ha="center", va="center", fontsize=7)
-        ax.text(W / 2, -6, "HINGE EDGE", ha="center", fontsize=8, weight="bold")
+        ax.text(W / 2, D + 3 if res["hinge_bottom"] else -6, "HINGE EDGE", ha="center", va="center",
+                fontsize=8, weight="bold")
         ax.set_title(f"{half.upper()} cover - {SHEET_T:g} mm acrylic, "
                      f"{W - 2 * EDGE_GAP:g} x {D - 2 * EDGE_GAP:g} mm, {len(res['holes'])} x M3, "
                      f"{res['under']:g} mm headroom", fontsize=10)
         ax.set_xlim(-5, W + 5)
-        ax.set_ylim(D + 5, -12)
+        ax.set_ylim(D + 8, -12)
         ax.set_aspect("equal")
         ax.set_xticks(range(0, int(W) + 1, 25))
         ax.set_yticks(range(0, int(D) + 1, 25))
