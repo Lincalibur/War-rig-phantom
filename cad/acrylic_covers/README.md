@@ -18,21 +18,22 @@ python cad/acrylic_covers/make_covers.py --layout my.json   # your "Copy layout 
 ```
 
 ## What the script does
-- Sheet = case interior (205 × 190) minus 0.5 mm per side, rounded corners, handle-recess notch,
-  40 × 8 mm cable notch on the hinge edge.
-- **Window** (footprint + 1 mm per side) over any part too tall for the headroom under the sheet
-  (25 mm half − 3 mm sheet = 22 mm), over the removable BEACON watch, and over any part from the
-  *other* half that reaches past the rim when the case is closed.
+- Sheet = case interior (205 × 190) minus 0.5 mm per side, rounded corners, and a notch for the
+  handle recess (it sticks into both halves, so the sheet can't go over it).
+- **Lid:** windows (footprint + 1 mm per side) for SPECTRE, SENTINEL and BEACON only. Everything else,
+  including the USB hub, is covered. Antennas are routed by hand.
+- **Base:** a full cover with no windows. The cable cut (top right) and charger-insert cut (bottom right)
+  are done by hand after cutting.
 - Strips of acrylic under 6 mm would snap, so they're opened into notches instead.
 - All inside corners rounded 1 mm (sharp corners start cracks).
 - M3 holes (3.4 mm) at the corners and edge midpoints wherever there's enough acrylic around them.
   Each needs a support underneath: a standoff or a glued corner block.
-- Vent slots over the charge/boost module, unless it's already under a window.
-- Prints warnings for clashes when the case is closed and for unmeasured parts.
+- Warns when a covered part is taller than the 22 mm under the sheet, and lists unmeasured parts.
 
-Tunables (thickness, recess below the rim, clearances, hole size) are at the top of `make_covers.py`.
+Which parts get windows is the `WINDOWS` setting; a hinge cable notch (`CABLE_NOTCH`) and vent slots
+(`VENT_OVER`) are available but switched off. Tunables (thickness, recess below the rim, clearances, hole size) are at the top of `make_covers.py`.
 
 ## ⚠️ Before cutting
-Every part size is still the planner's **photo estimate**. Measure with calipers, update the planner,
-export the layout JSON and rerun. The example layout also has two closed-lid clashes the script reports:
-USB hub vs. grey powerbank (8.5 mm) and SPECTRE vs. the 18650 pack (1 mm).
+Every part size and position is still the planner's **photo estimate**. Measure with calipers, update the
+planner, export the layout JSON and rerun. In the example layout the USB hub is listed at 42.5 mm tall,
+which won't fit under the lid sheet (22 mm), so check its real height.

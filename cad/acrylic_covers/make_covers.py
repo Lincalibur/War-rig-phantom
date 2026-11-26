@@ -43,10 +43,16 @@ INNER_R = 1.0          # inside-corner radius (sharp corners crack acrylic)
 HOLE_D = 3.4           # M3 clearance
 HOLE_INSET = 7.0       # hole centre from sheet edge
 HOLE_KEEPOUT = 4.0     # min acrylic around a hole
-CABLE_NOTCH = (40.0, 8.0)   # hinge-edge cable notch (width, depth), centred
+CABLE_NOTCH = None     # (width, depth) hinge-edge notch, or None. Cable/charger cuts are done by hand
 VENT = dict(w=2.5, l=14.0, pitch=5.0)
-FORCE_WINDOW = re.compile(r"watch|beacon", re.I)      # removable parts: always get a window
-VENT_OVER = re.compile(r"charge|boost", re.I)          # parts that get vent slots above them
+# Which parts get a window, per half. Everything else is covered.
+#   lid:  the three screens (SPECTRE, SENTINEL, BEACON). USB hub is covered; antennas routed by hand.
+#   base: none - full cover, cut by hand (cables top right, charger insert bottom right).
+WINDOWS = {
+    "lid": re.compile(r"spectre|sentinel|beacon", re.I),
+    "base": None,
+}
+VENT_OVER = None       # e.g. re.compile(r"charge|boost", re.I) for vent slots above those parts
 
 # Case Planner defaults + example layout (docs/case-planner.html, DEFAULT_CASE / EXAMPLE)
 DEFAULT_CASE = dict(W=205, D=190, H=25, handleW=95, handleStart=165, clearance=0.5, seat="floor")
@@ -95,38 +101,25 @@ def build_sheet(half, case, items, log):
         labels.append(("handle recess", W / 2, (case["handleStart"] + D) / 2))
 
     # cable notch on the hinge edge
-    cw, cd = CABLE_NOTCH
-    cuts.append(box(W / 2 - cw / 2, -5, W / 2 + cw / 2, EDGE_GAP + cd))
+    if CABLE_NOTCH:
+        cw, cd = CABLE_NOTCH
+        cuts.append(box(W / 2 - cw / 2, -5, W / 2 + cw / 2, EDGE_GAP + cd))
 
     mine = [i for i in items if i["half"] == half]
-    other = [i for i in items if i["half"] != half]
+    want = WINDOWS.get(half)
 
     for it in mine:
-        top = seat_bottom(it, case) + it["h"]
-        why = None
-        if top > under + 1e-6:
-            why = f"{it['h']:g} mm tall, {under:g} mm under sheet"
-        elif FORCE_WINDOW.search(it["name"]):
-            why = "removable"
-        if why:
+        c = footprint(it, W).centroid
+        if want and want.search(it["name"]):
             cuts.append(rounded_box(footprint(it, W), WIN_CLEAR, INNER_R))
-            c = footprint(it, W).centroid
-            labels.append((f"{it['name']}\n(window: {why})", c.x, c.y))
-            log.append(f"  {half}: window for {it['name']} - {why}")
-
-    # parts from the other half that reach past the rim into this half
-    for it in other:
-        intrude = seat_bottom(it, case) + it["h"] - H
-        if intrude > RECESS + 1e-6:
-            cuts.append(rounded_box(footprint(it, W), WIN_CLEAR, INNER_R))
-            c = footprint(it, W).centroid
-            labels.append((f"{it['name']} from {it['half']}\n(pokes {intrude:g} mm past rim)", c.x, c.y))
-            log.append(f"  {half}: window for {it['name']} ({it['half']}) - reaches {intrude:g} mm past the rim")
-            for mine_it in mine:
-                if footprint(mine_it, W).intersects(footprint(it, W)):
-                    gap = 2 * H - (seat_bottom(it, case) + it["h"]) - (seat_bottom(mine_it, case) + mine_it["h"])
-                    if gap < 0:
-                        log.append(f"  !! CLASH: {it['name']} hits {mine_it['name']} by {-gap:g} mm when closed")
+            labels.append((f"{it['name']}\n(window)", c.x, c.y))
+            log.append(f"  {half}: window for {it['name']}")
+        else:
+            labels.append((f"{it['name']}\n(covered)", c.x, c.y))
+            top = seat_bottom(it, case) + it["h"]
+            if top > under + 1e-6:
+                log.append(f"  !! {half}: {it['name']} is covered but {top:g} mm tall "
+                           f"(only {under:g} mm under the sheet) - check its real height")
 
     # All cuts are axis-aligned boxes. Any acrylic strip thinner than MIN_WEB would snap,
     # so open it up: extend a cut to the sheet edge, or bridge two cuts that nearly touch.
@@ -163,7 +156,7 @@ def build_sheet(half, case, items, log):
     # vent slots
     vents = []
     for it in mine:
-        if not VENT_OVER.search(it["name"]):
+        if not (VENT_OVER and VENT_OVER.search(it["name"])):
             continue
         fp = footprint(it, W)
         x0, y0, x1, y1 = fp.bounds
@@ -249,7 +242,7 @@ def write_preview(path, results, case, items):
             if it["half"] != half:
                 continue
             x0, y0, x1, y1 = footprint(it, W).bounds
-            ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, ls="--", lw=0.8, ec="#888"))
+            ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, ls="--", lw=0.8, ec="#666", zorder=5))
         verts, codes = [], []
         for ring in [res["sheet"].exterior] + list(res["sheet"].interiors):
             c = list(ring.coords)
