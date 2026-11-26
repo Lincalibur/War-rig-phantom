@@ -68,7 +68,7 @@ FLIP_V = {"lid"}       # halves drawn upside down (as seen with the case open fl
 # Case Planner defaults + example layout (docs/case-planner.html, DEFAULT_CASE / EXAMPLE)
 DEFAULT_CASE = dict(W=205, D=190, H=25, handleW=95, handleStart=165, clearance=0.5, seat="floor")
 EXAMPLE = [
-    dict(name="SPECTRE (carrier PCB + TFT + ESP32)", w=131.7, d=75, h=31, half="lid", x=-35, z=73, rot=0),
+    dict(name="SPECTRE (carrier PCB + TFT + ESP32)", w=131.7, d=75, h=31, half="lid", x=-35, z=125, rot=0),
     dict(name='SENTINEL (C3 + UNO + 3.5" TFT)', w=88, d=56, h=24, half="lid", x=68, z=80, rot=1),
     dict(name="BEACON watch (C3 + OLED)", w=27, d=33, h=12, half="lid", x=68.5, z=161.5, rot=0),
     dict(name="USB hub in switch case", w=156, d=23, h=42.5, half="lid", x=0, z=12, rot=0),
