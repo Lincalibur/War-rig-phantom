@@ -677,7 +677,7 @@
     "subpart_id_separator": 0,
     "top_level_sheets": [
       {
-        "filename": "spectre.kicad_sch",
+        "filename": "spectre-compact.kicad_sch",
         "name": "spectre-compact",
         "uuid": "00000000-0000-0000-0000-000000000000"
       }
