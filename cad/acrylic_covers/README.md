@@ -33,6 +33,8 @@ python cad/acrylic_covers/make_covers.py --layout my.json   # your "Copy layout 
   Each needs a support underneath: a standoff or a glued corner block.
 - Warns when a covered part is taller than the 22 mm under the sheet, and lists unmeasured parts.
 
+Printed cradles and sheet posts that go under these sheets are in `cad/printed_supports`.
+
 Which parts get windows is the `WINDOWS` setting; a hinge cable notch (`CABLE_NOTCH`) and vent slots
 (`VENT_OVER`) are available but switched off. Tunables (thickness, recess below the rim, clearances, hole size) are at the top of `make_covers.py`.
 
